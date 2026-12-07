@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>课堂积分链</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="#wallet"><span class="brand-mark" aria-hidden="true">▥</span>课堂积分链</a>
+      <nav aria-label="主导航">
+        <a href="#wallet" id="wallet-tab">钱包</a>
+        <a href="#explorer" id="explorer-tab">区块浏览器</a>
+      </nav>
+      <span class="network" id="network-status" aria-live="polite">正在连接</span>
+    </header>
+
+    <main>
+      <section class="overview" aria-labelledby="page-heading">
+        <div>
+          <p class="eyebrow">COSMOS SDK / LOCALNET</p>
+          <h1 id="page-heading">课堂积分链</h1>
+          <p class="chain-meta"><code id="chain-label">classroom-1</code><span>CometBFT</span><span>point</span></p>
+        </div>
+        <div class="height">
+          <span>最新区块</span>
+          <a id="latest-height" href="#explorer">—</a>
+        </div>
+      </section>
+
+      <section id="wallet" aria-labelledby="wallet-heading">
+        <div class="section-title">
+          <h2 id="wallet-heading">钱包转账</h2>
+          <button id="connect" type="button">连接 Keplr</button>
+        </div>
+        <p id="wallet-status" role="status">连接 Keplr 后查看余额，使用测试账户转账。</p>
+        <div id="wallet-account" class="account" hidden>
+          <div><span>当前账户</span><code id="wallet-address"></code></div>
+          <div><span>可用余额</span><output id="wallet-balance">—</output></div>
+        </div>
+        <form id="send-form">
+          <label for="recipient">收款地址</label>
+          <input id="recipient" name="recipient" placeholder="cosmos1…" required autocomplete="off" spellcheck="false">
+          <div class="form-row">
+            <div><label for="amount">金额（point）</label><input id="amount" name="amount" inputmode="numeric" value="10" required></div>
+            <span class="muted">网络手续费 1 point</span>
+          </div>
+          <button id="send-button" type="submit" disabled>签名并发送</button>
+        </form>
+        <div id="transfer-result" class="result" aria-live="polite" hidden></div>
+      </section>
+
+      <section id="explorer" aria-labelledby="explorer-heading" hidden>
+        <div class="section-title"><h2 id="explorer-heading">区块浏览器</h2></div>
+        <form id="search-form" class="search">
+          <label for="tx-hash">交易哈希</label>
+          <div class="form-row">
+            <input id="tx-hash" name="hash" placeholder="输入 64 位十六进制交易哈希" required autocomplete="off" spellcheck="false">
+            <button type="submit">查询交易</button>
+          </div>
+        </form>
+        <article id="detail" class="detail" aria-live="polite" hidden></article>
+        <article class="validator-panel">
+          <h3>活跃验证人</h3>
+          <p id="validators" class="muted">正在读取验证人…</p>
+        </article>
+        <div class="section-title blocks-heading"><h3>最新区块</h3><span class="muted">随节点更新</span></div>
+        <p id="blocks-status" role="status">正在读取区块…</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">高度</th><th scope="col">区块时间</th><th scope="col">区块哈希</th><th scope="col">交易数</th></tr></thead>
+            <tbody id="blocks"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer><span>本地开发网</span><a href="http://127.0.0.1:26657/status" target="_blank" rel="noreferrer">节点 RPC ↗</a></footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
