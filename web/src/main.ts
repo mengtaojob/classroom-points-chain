@@ -8,15 +8,21 @@ import {
 import './style.css';
 
 declare global {
+  // 只有启用 Keplr 扩展的浏览器才会注入该接口。
   interface Window { keplr?: Keplr }
 }
 
+/**
+ * 按 ID 取得页面控件，并返回调用方指定的元素类型。
+ * @param id 对应 web/index.html 的元素 ID。
+ */
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error(`Missing element: ${id}`);
   return node as T;
 }
 
+// 集中保存钱包页、区块浏览器和公共状态栏的 DOM 引用。
 const ui = {
   wallet: element('wallet'), explorer: element('explorer'), walletTab: element('wallet-tab'),
   explorerTab: element('explorer-tab'), network: element('network-status'), chain: element('chain-label'),
@@ -31,32 +37,47 @@ const ui = {
 };
 
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
-let wallet: Wallet | undefined;
-let sending = false;
-let connectionVersion = 0;
-let detailVersion = 0;
-let statusLoading = false;
-let networkReady = false;
-let latestHeight = '0';
-let displayedHeight = '0';
+let wallet: Wallet | undefined; // 当前连接账户及其签名器。
+let sending = false; // 签名、广播和等待确认期间禁止重复提交。
+let connectionVersion = 0; // 只接受最近一次钱包连接或账户读取的结果。
+let detailVersion = 0; // 只接受当前详情页的查询结果，切换路由时递增。
+let statusLoading = false; // 避免定时轮询和页面切换发起重叠的状态刷新。
+let networkReady = false; // 节点可访问且链 ID 匹配时允许发送。
+let latestHeight = '0'; // 最近一次状态查询返回的区块高度。
+let displayedHeight = '0'; // 浏览器列表已经渲染到的高度，同高度可跳过刷新。
 
+/** 把捕获的 error 转成可显示的文本，兼容 Error 和其他抛出值。 */
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+/** 转义要拼入 innerHTML 的 value，适用于节点返回内容和用户输入。 */
 const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character] ?? character);
+/** 把地址或哈希 value 转成经过转义的等宽显示片段。 */
 const code = (value: string) => `<code>${escape(value)}</code>`;
+/** 用十进制区块高度 height 生成 route 识别的区块详情链接。 */
 const blockLink = (height: string) => `#explorer/block/${encodeURIComponent(height)}`;
+/** 用十六进制交易哈希 hash 生成 route 识别的交易详情链接。 */
 const txLink = (hash: string) => `#explorer/tx/${encodeURIComponent(hash)}`;
 
+/** 根据钱包连接、提交进度和节点状态更新转账按钮。 */
 function updateSendButton() {
   ui.send.disabled = !wallet || sending || !networkReady;
 }
 
+/**
+ * 更新钱包连接状态提示。
+ * @param message 显示在钱包状态栏的文本。
+ * @param failed 是否使用错误样式。
+ */
 function walletMessage(message: string, failed = false) {
   ui.walletStatus.textContent = message;
   ui.walletStatus.classList.toggle('error', failed);
 }
 
+/**
+ * 查询并更新钱包余额，等待期间切换账户会丢弃旧结果。
+ * @param current 发起查询时保存的钱包对象，用它核对账户是否已切换。
+ */
 async function updateBalance(current: Wallet) {
   try {
     const balance = await getBalance(current.address);
@@ -66,6 +87,10 @@ async function updateBalance(current: Wallet) {
   }
 }
 
+/**
+ * 刷新当前钱包、余额和转账按钮状态，供连接按钮与 Keplr 账户切换事件调用。
+ * @param requestConnection 为 true 时请求添加链和连接授权，为 false 时读取已授权的当前账户。
+ */
 async function updateWallet(requestConnection: boolean) {
   const version = ++connectionVersion;
   wallet = undefined;
@@ -98,6 +123,12 @@ async function updateWallet(requestConnection: boolean) {
   }
 }
 
+/**
+ * 在转账结果区域显示签名、广播或确认状态。
+ * @param message 要展示的处理进度或结果。
+ * @param hash 已计算的交易哈希，留空时省略区块浏览器链接。
+ * @param failed 是否使用错误样式。
+ */
 function transferMessage(message: string, hash = '', failed = false) {
   ui.transfer.hidden = false;
   ui.transfer.innerHTML = `<p${failed ? ' class="error"' : ''}>${escape(message)}</p>${hash ?
@@ -109,6 +140,7 @@ window.addEventListener('keplr_keystorechange', () => {
   if (wallet) void updateWallet(false);
 });
 
+// 钱包表单提交时依次校验输入、请求签名、广播并等待上链，最后刷新余额。
 ui.sendForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const current = wallet;
@@ -124,6 +156,7 @@ ui.sendForm.addEventListener('submit', async (event) => {
   try {
     transferMessage('请在 Keplr 核对收款地址及金额并批准签名。');
     const signed = await signTransfer(current, recipient, amount);
+    // 广播前先计算哈希，等待或请求失败时仍能提供查询链接。
     hash = await transactionHash(toBase64(signed));
     transferMessage('正在广播，等待区块确认…', hash);
     await broadcastTransfer(signed);
@@ -142,6 +175,10 @@ ui.sendForm.addEventListener('submit', async (event) => {
   }
 });
 
+/**
+ * 生成最近区块列表的一行，展示高度、时间、哈希和交易数。
+ * @param block 从 CometBFT 读取的区块数据。
+ */
 function renderBlockRow(block: Block): string {
   const { height, time } = block.block.header;
   const hash = block.block_id.hash;
@@ -150,6 +187,10 @@ function renderBlockRow(block: Block): string {
     `<td>${block.block.data.txs?.length ?? 0}</td></tr>`;
 }
 
+/**
+ * 根据最新高度并行查询最近六个区块及当前验证人，更新浏览器概览。
+ * @param height 节点状态返回的最新区块高度，使用十进制字符串避免大整数精度丢失。
+ */
 async function refreshExplorer(height: string) {
   if (height === displayedHeight || height === '0') return;
   const latest = BigInt(height);
@@ -166,6 +207,7 @@ async function refreshExplorer(height: string) {
   displayedHeight = height;
 }
 
+/** 定时查询节点并核对链 ID，更新顶部状态栏，浏览器可见时同时刷新概览。 */
 async function refreshStatus() {
   if (statusLoading) return;
   statusLoading = true;
@@ -193,6 +235,10 @@ async function refreshStatus() {
   }
 }
 
+/**
+ * 生成交易详情，展示链上执行结果、普通转账明细及所属区块链接。
+ * @param tx getTransaction 整理后的交易数据。
+ */
 function renderTransaction(tx: Transaction): string {
   const transfers = tx.amounts.map(({ sender, recipient, amount }) =>
     `<li><strong>${escape(amount)}</strong><p>${code(sender)} → ${code(recipient)}</p></li>`,
@@ -204,6 +250,10 @@ function renderTransaction(tx: Transaction): string {
     (transfers ? `<ul>${transfers}</ul>` : '<p>此交易没有普通转账消息。</p>');
 }
 
+/**
+ * 生成区块详情，补查提交签名，并把区块中的原始交易转换成可点击的哈希。
+ * @param block getBlock 返回的区块数据，包含区块头和 Base64 交易列表。
+ */
 async function renderBlock(block: Block): Promise<string> {
   const { header, data } = block.block;
   const hashes = await Promise.all((data.txs ?? []).map(transactionHash));
@@ -212,6 +262,7 @@ async function renderBlock(block: Block): Promise<string> {
   let confirmations = '<p>节点尚未返回提交签名。</p>';
   try {
     const commit = await getCommit(header.height);
+    // CometBFT 的标记 2 表示验证人提交了针对本区块的投票。
     const signed = commit.signed_header.commit.signatures.filter((signature) => signature.block_id_flag === 2);
     if (signed.length) confirmations = `<p>提交签名 ${signed.map((signature) => code(signature.validator_address)).join(' · ')}</p>`;
   } catch {
@@ -224,6 +275,7 @@ async function renderBlock(block: Block): Promise<string> {
     confirmations + (hashes.length ? `<ul>${hashes.map((hash) => `<li><a href="${txLink(hash)}">${code(hash)}</a></li>`).join('')}</ul>` : '');
 }
 
+/** 根据 URL 片段切换钱包和浏览器，匹配详情链接时加载对应区块或交易。 */
 async function route() {
   const [section, type, value] = location.hash.slice(1).split('/');
   const version = ++detailVersion;
@@ -256,6 +308,7 @@ async function route() {
   }
 }
 
+// 搜索表单规范化并校验交易哈希，再交给同一套路由加载详情。
 ui.search.addEventListener('submit', (event) => {
   event.preventDefault();
   const hash = ui.txHash.value.trim().replace(/^0x/i, '').toUpperCase();

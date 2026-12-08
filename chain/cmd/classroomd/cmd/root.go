@@ -17,10 +17,9 @@ import (
 	"github.com/cosmos/cosmos-sdk/x/auth/types"
 )
 
-// NewRootCmd creates a new root command for classroomd. It is called once in the
-// main function.
+// NewRootCmd 构造 classroomd 的 Cobra 根命令，初始化节点及客户端配置并注册子命令。
 func NewRootCmd() *cobra.Command {
-	// we "pre"-instantiate the application for getting the injected/configured encoding configuration
+	// 用临时内存应用复用节点的编码配置和模块注册信息。
 	tempApp := classroom.NewClassroomApp(log.NewNopLogger(), dbm.NewMemDB(), true, simtestutil.NewAppOptionsWithFlagHome(classroom.DefaultNodeHome))
 	encodingConfig := classroom.EncodingConfig{
 		InterfaceRegistry: tempApp.InterfaceRegistry(),
@@ -37,14 +36,14 @@ func NewRootCmd() *cobra.Command {
 		WithInput(os.Stdin).
 		WithAccountRetriever(types.AccountRetriever{}).
 		WithHomeDir(classroom.DefaultNodeHome).
-		WithViper("") // uses by default the binary name as prefix
+		WithViper("") // 默认使用二进制名称作为 Viper 环境变量前缀。
 
 	rootCmd := &cobra.Command{
 		Use:           "classroomd",
 		Short:         "课堂积分链",
 		SilenceErrors: true,
+		// 每次执行前为当前子命令设置输出，读取命令行和 client.toml，再加载节点配置。
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// set the default command outputs
 			cmd.SetOut(cmd.OutOrStdout())
 			cmd.SetErr(cmd.ErrOrStderr())
 
@@ -72,7 +71,7 @@ func NewRootCmd() *cobra.Command {
 
 	initRootCmd(rootCmd, encodingConfig.TxConfig, tempApp.BasicModuleManager)
 
-	// add keyring to autocli opts
+	// 将同一套客户端配置交给 AutoCLI，用于生成模块和节点命令。
 	autoCliOpts := tempApp.AutoCliOpts()
 	autoCliOpts.ClientCtx = initClientCtx
 

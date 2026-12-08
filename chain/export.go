@@ -16,14 +16,14 @@ import (
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 )
 
-// ExportAppStateAndValidators exports the state of the application for a genesis
-// file.
+// ExportAppStateAndValidators 将应用状态、验证人和共识参数导出为可写入创世文件的数据。
+// forZeroHeight 控制是否重置到高度 0，jailAllowedAddrs 是零高度导出时可保留未禁闭状态的验证人地址清单。
+// modulesToExport 指定要导出的模块名，为空时导出全部模块。
 func (app *ClassroomApp) ExportAppStateAndValidators(forZeroHeight bool, jailAllowedAddrs, modulesToExport []string) (servertypes.ExportedApp, error) {
-	// as if they could withdraw from the start of the next block
+	// 以最后提交区块的状态为基础，使奖励可以在新链的首个区块开始时提取。
 	ctx := app.NewContextLegacy(true, cmtproto.Header{Height: app.LastBlockHeight()})
 
-	// We export at last height + 1, because that's the height at which
-	// CometBFT will start InitChain.
+	// 默认将最后区块高度加一，作为 CometBFT 从导出创世文件启动的初始高度。
 	height := app.LastBlockHeight() + 1
 	if forZeroHeight {
 		height = 0
@@ -49,15 +49,12 @@ func (app *ClassroomApp) ExportAppStateAndValidators(forZeroHeight bool, jailAll
 	}, err
 }
 
-// prepare for fresh start at zero height
-// NOTE zero height genesis is a temporary feature which will be deprecated
-//
-//	in favor of export at a block height
+// prepForZeroHeightGenesis 在导出上下文中结算奖励并重置质押和签名记录的高度。
+// ctx 提供待导出的状态，jailAllowedAddrs 为 Bech32 验证人操作地址清单，非空时名单外的验证人会被标为禁闭。
 func (app *ClassroomApp) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAddrs []string) {
 	applyAllowedAddrs := len(jailAllowedAddrs) > 0
 
-	// check if there is a allowed address list
-
+	// 校验名单中的地址，方便后续遍历验证人时检查成员资格。
 	allowedAddrsMap := make(map[string]bool)
 
 	for _, addr := range jailAllowedAddrs {
@@ -68,9 +65,7 @@ func (app *ClassroomApp) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAd
 		allowedAddrsMap[addr] = true
 	}
 
-	/* Handle fee distribution state. */
-
-	// withdraw all validator commission
+	// 先结算 distribution 模块累积的验证人佣金。
 	err := app.StakingKeeper.IterateValidators(ctx, func(_ int64, val stakingtypes.ValidatorI) (stop bool) {
 		valBz, err := app.StakingKeeper.ValidatorAddressCodec().StringToBytes(val.GetOperator())
 		if err != nil {
@@ -83,7 +78,7 @@ func (app *ClassroomApp) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAd
 		panic(err)
 	}
 
-	// withdraw all delegator rewards
+	// 再结算所有委托人的质押奖励，后续用同一份委托列表重建记录。
 	dels, err := app.StakingKeeper.GetAllDelegations(ctx)
 	if err != nil {
 		panic(err)
@@ -100,23 +95,21 @@ func (app *ClassroomApp) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAd
 		_, _ = app.DistrKeeper.WithdrawDelegationRewards(ctx, delAddr, valAddr)
 	}
 
-	// clear validator slash events
+	// 清除旧链的罚没事件和历史奖励记录，以便重建分配状态。
 	app.DistrKeeper.DeleteAllValidatorSlashEvents(ctx)
-
-	// clear validator historical rewards
 	app.DistrKeeper.DeleteAllValidatorHistoricalRewards(ctx)
 
-	// set context height to zero
+	// 分配模块的初始化钩子按高度 0 创建新记录。
 	height := ctx.BlockHeight()
 	ctx = ctx.WithBlockHeight(0)
 
-	// reinitialize all validators
+	// 重建验证人在分配模块中的奖励状态。
 	err = app.StakingKeeper.IterateValidators(ctx, func(_ int64, val stakingtypes.ValidatorI) (stop bool) {
 		valBz, err := app.StakingKeeper.ValidatorAddressCodec().StringToBytes(val.GetOperator())
 		if err != nil {
 			panic(err)
 		}
-		// donate any unwithdrawn outstanding reward fraction tokens to the community pool
+		// 把结算后剩余的奖励零头转入社区资金池。
 		scraps, err := app.DistrKeeper.GetValidatorOutstandingRewardsCoins(ctx, valBz)
 		if err != nil {
 			panic(err)
@@ -136,7 +129,7 @@ func (app *ClassroomApp) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAd
 		return false
 	})
 
-	// reinitialize all delegations
+	// 通过分配钩子重建各笔委托的奖励周期。
 	for _, del := range dels {
 		valAddr, err := sdk.ValAddressFromBech32(del.ValidatorAddress)
 		if err != nil {
@@ -145,22 +138,18 @@ func (app *ClassroomApp) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAd
 		delAddr := sdk.MustAccAddressFromBech32(del.DelegatorAddress)
 
 		if err := app.DistrKeeper.Hooks().BeforeDelegationCreated(ctx, delAddr, valAddr); err != nil {
-			// never called as BeforeDelegationCreated always returns nil
 			panic(fmt.Errorf("error while incrementing period: %w", err))
 		}
 
 		if err := app.DistrKeeper.Hooks().AfterDelegationModified(ctx, delAddr, valAddr); err != nil {
-			// never called as AfterDelegationModified always returns nil
 			panic(fmt.Errorf("error while creating a new delegation period record: %w", err))
 		}
 	}
 
-	// reset context height
+	// 恢复原区块上下文，再修改各条质押记录中单独保存的高度字段。
 	ctx = ctx.WithBlockHeight(height)
 
-	/* Handle staking state. */
-
-	// iterate through redelegations, reset creation height
+	// 将重新委托记录的创建高度重置为 0。
 	err = app.StakingKeeper.IterateRedelegations(ctx, func(_ int64, red stakingtypes.Redelegation) (stop bool) {
 		for i := range red.Entries {
 			red.Entries[i].CreationHeight = 0
@@ -175,7 +164,7 @@ func (app *ClassroomApp) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAd
 		panic(fmt.Errorf("error while iterating redelegations: %w", err))
 	}
 
-	// iterate through unbonding delegations, reset creation height
+	// 将解绑中委托记录的创建高度重置为 0。
 	err = app.StakingKeeper.IterateUnbondingDelegations(ctx, func(_ int64, ubd stakingtypes.UnbondingDelegation) (stop bool) {
 		for i := range ubd.Entries {
 			ubd.Entries[i].CreationHeight = 0
@@ -190,8 +179,7 @@ func (app *ClassroomApp) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAd
 		panic(fmt.Errorf("error while iterating unbonding delegations: %w", err))
 	}
 
-	// Iterate through validators by power descending, reset bond heights, and
-	// update bond intra-tx counters.
+	// 遍历 staking 模块的验证人记录，重置解绑高度并应用禁闭名单规则。
 	store := ctx.KVStore(app.GetKey(stakingtypes.StoreKey))
 	iter := storetypes.KVStoreReversePrefixIterator(store, stakingtypes.ValidatorsKey)
 
@@ -218,14 +206,13 @@ func (app *ClassroomApp) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAd
 		return
 	}
 
+	// 根据更新后的质押状态重新计算验证人集合。
 	_, err = app.StakingKeeper.ApplyAndReturnValidatorSetUpdates(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	/* Handle slashing state. */
-
-	// reset start height on signing infos
+	// 让 slashing 模块的验证人签名记录从高度 0 开始计数。
 	err = app.SlashingKeeper.IterateValidatorSigningInfos(
 		ctx,
 		func(addr sdk.ConsAddress, info slashingtypes.ValidatorSigningInfo) (stop bool) {

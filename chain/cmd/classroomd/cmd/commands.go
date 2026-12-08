@@ -27,6 +27,7 @@ import (
 	genutilcli "github.com/cosmos/cosmos-sdk/x/genutil/client/cli"
 )
 
+// initCometBFTConfig 将共识节点的 RPC 和 P2P 监听设在本机，RPC 端口对应 Vite 的 /rpc 代理。
 func initCometBFTConfig() *cmtcfg.Config {
 	cfg := cmtcfg.DefaultConfig()
 	cfg.RPC.ListenAddress = "tcp://127.0.0.1:26657"
@@ -34,6 +35,7 @@ func initCometBFTConfig() *cmtcfg.Config {
 	return cfg
 }
 
+// initAppConfig 返回 app.toml 模板和默认值，设置本地最低 gas 价格并启用 /lcd 对应的 REST 服务。
 func initAppConfig() (string, interface{}) {
 	cfg := serverconfig.DefaultConfig()
 	cfg.MinGasPrices = "0point"
@@ -43,6 +45,8 @@ func initAppConfig() (string, interface{}) {
 	return serverconfig.DefaultConfigTemplate, cfg
 }
 
+// initRootCmd 把节点生命周期、创世配置、钱包密钥和交易命令挂到 rootCmd。
+// txConfig 提供创世交易编解码配置，basicManager 提供模块默认创世状态和校验规则。
 func initRootCmd(
 	rootCmd *cobra.Command,
 	txConfig client.TxConfig,
@@ -64,7 +68,7 @@ func initRootCmd(
 		},
 	})
 
-	// add keybase, auxiliary RPC, query, genesis, and tx child commands
+	// 注册日常查询与账户管理命令，其中 genesis 和 keys 由初始化脚本调用。
 	rootCmd.AddCommand(
 		server.StatusCommand(),
 		genesisCommand(txConfig, basicManager),
@@ -74,7 +78,8 @@ func initRootCmd(
 	)
 }
 
-// genesisCommand builds genesis-related `classroomd genesis` command. Users may provide application specific commands as a parameter
+// genesisCommand 构造 classroomd genesis，涵盖添加创世账户、收集和校验创世交易等操作。
+// txConfig 用于处理创世交易，basicManager 提供模块创世信息，cmds 是可选的额外子命令。
 func genesisCommand(txConfig client.TxConfig, basicManager module.BasicManager, cmds ...*cobra.Command) *cobra.Command {
 	cmd := genutilcli.Commands(txConfig, basicManager, classroom.DefaultNodeHome)
 
@@ -84,6 +89,7 @@ func genesisCommand(txConfig client.TxConfig, basicManager module.BasicManager, 
 	return cmd
 }
 
+// queryCommand 注册区块、交易和执行结果查询，并提供等待指定交易上链的子命令。
 func queryCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                        "query",
@@ -106,6 +112,7 @@ func queryCommand() *cobra.Command {
 	return cmd
 }
 
+// txCommand 注册交易签名、验签、编解码、模拟和广播等 CLI 子命令。
 func txCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                        "tx",
@@ -130,7 +137,8 @@ func txCommand() *cobra.Command {
 	return cmd
 }
 
-// newApp creates the application
+// newApp 是节点启动使用的应用工厂，从数据库加载最新已提交状态。
+// logger 输出节点日志，db 提供状态存储，appOpts 提供节点配置与命令行选项。
 func newApp(
 	logger log.Logger,
 	db dbm.DB,
@@ -144,7 +152,10 @@ func newApp(
 	)
 }
 
-// appExport creates a new simapp (optionally at a given height) and exports state.
+// appExport 为 classroomd export 加载链状态并生成创世数据。
+// logger 用于日志记录，db 是节点状态数据库，appOpts 是基于 Viper 的节点配置。
+// height 指定从哪个高度导出（-1 代表最新高度），forZeroHeight 控制输出是否从高度 0 开始。
+// jailAllowedAddrs 是零高度导出时可保留未禁闭状态的验证人名单，modulesToExport 为空时导出全部模块。
 func appExport(
 	logger log.Logger,
 	db dbm.DB,
@@ -159,7 +170,7 @@ func appExport(
 		return servertypes.ExportedApp{}, errors.New("appOpts is not viper.Viper")
 	}
 
-	// overwrite the FlagInvCheckPeriod
+	// 将不变量检查周期设为 1 个区块。
 	viperAppOpts.Set(server.FlagInvCheckPeriod, 1)
 	appOpts = viperAppOpts
 
